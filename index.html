@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drone Command</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#050b12">
+<style>
+:root{color-scheme:dark;--bg:#050b12;--panel:#0a1722;--line:#1d3a4d;--text:#d9eef7;--dim:#6f8fa3;--accent:#3adac5;--warn:#ffc34d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:22px/1.4 system-ui,sans-serif;min-height:100vh}
+#stage{position:fixed;inset:0;z-index:5}
+#stage:empty{display:none}
+main{max-width:1100px;margin:0 auto;padding:32px 24px 48px}
+h1{font-size:44px;margin:0 0 4px;letter-spacing:.04em}
+.sub{color:var(--dim);margin:0 0 28px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px}
+.card h2{margin:0 0 6px;font-size:30px;color:var(--accent)}
+.card.real h2{color:var(--warn)}
+.card p{color:var(--dim);margin:6px 0 14px}
+label{display:block;color:var(--dim);font-size:18px;margin:12px 0 4px}
+select,input,button{font:inherit;color:var(--text);background:#0e2231;border:1px solid var(--line);border-radius:10px;padding:14px 16px;width:100%}
+button{background:var(--accent);color:#031318;font-weight:700;border:0;margin-top:16px;cursor:pointer}
+button.warn{background:var(--warn)}
+button:disabled{opacity:.4}
+ul{margin:8px 0 0;padding-left:22px;color:var(--text)}
+.note{color:var(--dim);font-size:18px;margin-top:14px}
+#status{margin-top:12px;color:var(--warn);font-size:18px;min-height:1.4em}
+</style></head><body>
+<main id="menu">
+<h1>DRONE COMMAND</h1>
+<p class="sub">Two modes: practise in a simulation, or open the command center of the real drone.</p>
+<div class="grid">
+ <section class="card">
+  <h2>Simulation</h2>
+  <p>A virtual drone in a virtual place. Works offline. Same HUD and same gesture-to-command mapping as the real system. Nothing here moves a real drone.</p>
+  <label for="world">Place</label>
+  <select id="world"><option value="meadow">Meadow (open field)</option><option value="warehouse">Warehouse (indoor, obstacles)</option></select>
+  <label for="view">Display</label>
+  <select id="view"><option value="vr">VR headset</option><option value="flat">Desktop preview (keyboard)</option></select>
+  <button id="startSim">Start simulation</button>
+  <div id="status"></div>
+  <ul id="help"></ul>
+  <p class="note">Desktop keys: W/S pitch, A/D roll, arrows throttle and yaw, Space = open palm (takeoff), X = fist (land), Z arm/disarm, R reset, E switch place, V camera panel.</p>
+ </section>
+ <section class="card real">
+  <h2>Real drone</h2>
+  <p>Opens the command center served by the drone's computer (camera, telemetry, restricted pilot assist). Needs the drone's Wi-Fi.</p>
+  <label for="board">Command center address</label>
+  <input id="board" inputmode="url" placeholder="https://192.168.4.1:8443/" value="https://192.168.4.1:8443/">
+  <button id="openReal" class="warn">Open command center</button>
+  <ul>
+   <li>The RadioMaster radio is the pilot and always has priority.</li>
+   <li>In this mode the headset controllers only send <b>hold / land / emergency</b>, with a held deadman button. No arm, no takeoff, no movement.</li>
+  </ul>
+  <p class="note">The real mode needs the board running (not tested in this build). The first flights are with the radio only.</p>
+ </section>
+</div>
+</main>
+<div id="stage"></div>
+<script type="module" src="./menu.js"></script>
+</body></html>
