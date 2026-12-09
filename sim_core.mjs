@@ -3,7 +3,7 @@
 // flight-dynamics model of the real drone and says nothing about how the real drone will fly.
 //
 // Frame: x east, y up, z south (three.js). Nose points to -z at yaw 0.
-// yaw is counter-clockwise seen from above, in radians (three.js rotation.y).
+// yaw is counter-clockwise seen from above, in radians (three.js rotation.y). Stick right = clockwise = yaw decreases.
 // Telemetry produced for the HUD uses MAVLink-style angles: roll positive = right side down,
 // pitch positive = nose up, yaw/heading = degrees clockwise from north (-z).
 
@@ -46,13 +46,41 @@ export function createSim(options = {}) {
     wind: options.wind === undefined ? 0.6 : options.wind,   // m/s peak gust
     speedScale: 1,                    // 0..1 horizontal speed limit (indoor worlds use 0.5)
     bounds: options.bounds || [],     // solid axis-aligned boxes {min:[x,y,z], max:[x,y,z]}
-    room: options.room || null        // {min:[x,z], max:[x,z], ceiling}
+    room: options.room || null,       // {min:[x,z], max:[x,z], ceiling}
+    platforms: [],                    // landing decks, see setPlatforms
+    touchdowns: 0,                    // counts ground/deck contacts after being airborne
+    touchdown: null,                  // last one: {t, speed, x, z}
+    air: false                        // true once the drone has been clearly above the ground/deck
   };
+
+  // Landing decks: {id, x, z, hx, hz, top, ax, az, w}. A deck moves as x0 + ax*sin(w*t) (same for z), so a
+  // moving deck is a slow back-and-forth rover. The drone can land on the deck and is carried by it.
+  function placePlatforms() {
+    for (const p of s.platforms) {
+      const sn = Math.sin(p.w * s.t), cs = Math.cos(p.w * s.t);
+      const nx = p.x0 + p.ax * sn, nz = p.z0 + p.az * sn;
+      p.dx = nx - p.x; p.dz = nz - p.z; p.x = nx; p.z = nz;
+      p.vx = p.ax * p.w * cs; p.vz = p.az * p.w * cs;
+    }
+  }
+  function setPlatforms(list) {
+    s.platforms = (list || []).map(p => ({id: p.id, x: p.x, z: p.z, x0: p.x, z0: p.z, hx: p.hx, hz: p.hz, top: p.top,
+      ax: p.ax || 0, az: p.az || 0, w: p.w || 0, dx: 0, dz: 0, vx: 0, vz: 0}));
+    placePlatforms();
+    for (const p of s.platforms) { p.dx = 0; p.dz = 0; }
+  }
+  function groundAt(x, z) {
+    let g = 0;
+    for (const p of s.platforms) if (Math.abs(x - p.x) <= p.hx && Math.abs(z - p.z) <= p.hz) g = Math.max(g, p.top);
+    return g;
+  }
 
   function reset() {
     Object.assign(s, {t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, roll: 0,
       armed: false, mode: 'STABILIZE', guided: 'idle', targetAlt: 0, battery: 100, crashed: false,
-      impacts: 0, lastGesture: null, lastCommand: '-', lastAck: '-'});
+      impacts: 0, lastGesture: null, lastCommand: '-', lastAck: '-', touchdowns: 0, touchdown: null, air: false});
+    placePlatforms();
+    for (const p of s.platforms) { p.dx = 0; p.dz = 0; }
   }
 
   // Same mapping as flight_cmd_bridge: open_palm -> GUIDED + arm + takeoff 2 m; fist -> land; other -> nothing.
@@ -65,7 +93,7 @@ export function createSim(options = {}) {
         const arm = s.armed ? 'SKIP(already armed)' : 'OK';
         s.armed = true;
         s.guided = 'takeoff';
-        s.targetAlt = CFG.takeoffAlt;
+        s.targetAlt = groundAt(s.x, s.z) + CFG.takeoffAlt;
         s.lastAck = `open_palm:OK:set_mode=OK; arm=${arm}; takeoff=OK`;
         break;
       }
@@ -83,7 +111,7 @@ export function createSim(options = {}) {
         s.lastAck = 'arm:OK';
         break;
       case 'disarm':
-        if (s.y > 0.15) { s.lastAck = 'disarm:FAIL:airborne'; break; }
+        if (s.y - groundAt(s.x, s.z) > 0.15) { s.lastAck = 'disarm:FAIL:airborne'; break; }
         s.armed = false; s.mode = 'STABILIZE'; s.guided = 'idle';
         s.lastAck = 'disarm:OK';
         break;
@@ -141,6 +169,20 @@ export function createSim(options = {}) {
     return hit;
   }
 
+  // Decks are solid below their top surface (push out sideways); above the top they are ground.
+  function collideDecks() {
+    let hit = false;
+    const r = CFG.droneRadius;
+    for (const p of s.platforms) {
+      if (s.y >= p.top - 0.03) continue;
+      const ox = p.hx + r - Math.abs(s.x - p.x), oz = p.hz + r - Math.abs(s.z - p.z);
+      if (ox <= 0 || oz <= 0) continue;
+      if (ox < oz) { s.x += (s.x >= p.x ? 1 : -1) * ox; s.vx = 0; } else { s.z += (s.z >= p.z ? 1 : -1) * oz; s.vz = 0; }
+      hit = true;
+    }
+    return hit;
+  }
+
   // input: {pitch, roll, throttle, yaw} each -1..1; pitch +1 = forward, roll +1 = right,
   // throttle +1 = climb, yaw +1 = turn right (clockwise seen from above).
   function step(dt, input = {}) {
@@ -153,10 +195,17 @@ export function createSim(options = {}) {
 
     if (s.crashed) { s.vx = s.vy = s.vz = 0; return s; }
 
+    placePlatforms();
+    // Carry a drone that sits on a moving deck.
+    for (const p of s.platforms) {
+      if (Math.abs(s.y - p.top) <= 0.02 && Math.abs(s.x - (p.x - p.dx)) <= p.hx && Math.abs(s.z - (p.z - p.dz)) <= p.hz) { s.x += p.dx; s.z += p.dz; }
+    }
+    const g0 = groundAt(s.x, s.z);
+
     let wantF = 0, wantR = 0, wantUp = 0, yawRate = 0;
     if (s.armed) {
       if (s.mode === 'GUIDED' && active) { s.mode = 'LOITER'; s.guided = 'idle'; }   // pilot takes over
-      if (s.mode === 'LAND' && active && (inp.throttle > CFG.takeoverStick)) { s.mode = 'LOITER'; }
+      if (s.mode === 'LAND' && inp.throttle > CFG.takeoverStick) { s.mode = 'LOITER'; }
       if (s.mode === 'LOITER' || s.mode === 'STABILIZE') {
         wantF = inp.pitch * CFG.maxSpeed * s.speedScale; wantR = inp.roll * CFG.maxSpeed * s.speedScale;
         wantUp = inp.throttle * CFG.maxClimb; yawRate = inp.yaw * CFG.yawRateDeg * Math.PI / 180;
@@ -167,37 +216,44 @@ export function createSim(options = {}) {
           if (Math.abs(s.targetAlt - s.y) < 0.1) s.guided = 'hold';
         }
       } else if (s.mode === 'LAND') {
-        wantUp = s.y > 0.02 ? -CFG.landSpeed : 0;
-        if (s.y <= 0.02 && Math.hypot(s.vx, s.vz) < 0.3) { s.armed = false; s.mode = 'STABILIZE'; s.guided = 'idle'; }
+        // Like ArduCopter's Land mode the pilot can still nudge position and yaw; throttle is automatic.
+        wantF = inp.pitch * CFG.maxSpeed * s.speedScale; wantR = inp.roll * CFG.maxSpeed * s.speedScale;
+        yawRate = inp.yaw * CFG.yawRateDeg * Math.PI / 180;
+        wantUp = s.y - g0 > 0.02 ? -CFG.landSpeed : 0;
+        if (s.y - g0 <= 0.02 && Math.hypot(s.vx, s.vz) < 0.3) { s.armed = false; s.mode = 'STABILIZE'; s.guided = 'idle'; }
       }
     }
 
     // Body-frame desired velocity -> world frame.
     const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);       // forward
     const rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);        // right
-    const flying = s.armed && (s.y > 0.02 || wantUp > 0);
+    const flying = s.armed && (s.y - g0 > 0.02 || wantUp > 0);
     const wind = flying ? windVec(s.t) : [0, 0, 0];
     const dvx = wantF * fx + wantR * rx + wind[0];
     const dvz = wantF * fz + wantR * rz + wind[2];
     const dvy = wantUp + wind[1] * (s.armed ? 1 : 0);
     const k = Math.min(1, dt / CFG.velTau);
     const ax0 = s.vx, az0 = s.vz;
-    if (flying || s.y > 0) {
+    if (flying || s.y - g0 > 0) {
       s.vx += (dvx - s.vx) * k; s.vz += (dvz - s.vz) * k; s.vy += (dvy - s.vy) * k;
     } else { s.vx = s.vz = s.vy = 0; }
-    if (s.armed) s.yaw += yawRate * dt;
+    if (s.armed) s.yaw -= yawRate * dt;   // stick right = clockwise = yaw decreases (yaw is counter-clockwise)
 
     const px = s.x, py = s.y, pz = s.z;
     s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
     const preVy = s.vy;   // vertical speed before any contact clamps it
     let hit = collide(px, py, pz);
-    if (s.y <= 0) {
+    if (collideDecks()) hit = true;
+    const g = groundAt(s.x, s.z);
+    if (s.y <= g) {
       const impact = -s.vy;
-      s.y = 0;
+      if (s.air) { s.touchdowns += 1; s.touchdown = {t: s.t, speed: Math.max(0, impact), x: s.x, z: s.z}; s.air = false; }
+      s.y = g;
       if (s.vy < 0) s.vy = 0;
       if (impact > CFG.crashSpeed) hit = true;
       if (!s.armed) { s.vx = s.vz = 0; }
     }
+    if (s.y - g > 0.05) s.air = true;
     if (hit) {
       s.impacts += 1;
       const speed = Math.hypot(ax0, preVy, az0);
@@ -211,10 +267,10 @@ export function createSim(options = {}) {
     const tr = clamp(Math.atan2(accR, 9.81) + 0.04 * (s.vx * rx + s.vz * rz), -0.5, 0.5);
     s.pitch += (tp - s.pitch) * Math.min(1, dt * 6);
     s.roll += (tr - s.roll) * Math.min(1, dt * 6);   // positive = right side down (MAVLink)
-    if (!s.armed && s.y === 0) { s.pitch *= 0.9; s.roll *= 0.9; }
+    if (!s.armed && s.y - g <= 0.001) { s.pitch *= 0.9; s.roll *= 0.9; }
 
     // Synthetic battery model.
-    if (s.armed && s.y > 0.02) {
+    if (s.armed && s.y - g > 0.02) {
       const moving = Math.hypot(s.vx, s.vz) > 0.5;
       s.battery = Math.max(0, s.battery - (moving ? CFG.batteryMovePctPerMin : CFG.batteryHoverPctPerMin) * dt / 60);
     }
@@ -235,5 +291,5 @@ export function createSim(options = {}) {
     };
   }
 
-  return {state: s, step, command, setGesture, reset, topics};
+  return {state: s, step, command, setGesture, reset, topics, setPlatforms, groundAt};
 }

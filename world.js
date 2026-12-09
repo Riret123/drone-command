@@ -38,6 +38,32 @@ function skyDome(T, top, horizon, sunDir) {
   return dome;
 }
 
+// ---- Mission courses (gates in world coordinates; x east, y up, z south) ----
+function makeCourse(points, deck, radius, par) {
+  const pts = [[0, 0]].concat(points.map(p => [p[0], p[2]]), [[deck.x, deck.z]]);
+  const gates = points.map((p, i) => {
+    const a = pts[i], b = pts[i + 2];
+    const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1;
+    return {x: p[0], y: p[1], z: p[2], r: radius, nx: dx / l, nz: dz / l};
+  });
+  return {gates, par, polyline: pts};
+}
+
+function distToPolyline(x, z, pts) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+    best = Math.min(best, Math.hypot(x - (ax + t * dx), z - (az + t * dz)));
+  }
+  return best;
+}
+
+function deckData(x, z, half, moving, amp, axis) {
+  const speed = 0.6;   // m/s peak speed of a moving deck
+  return {id: 'target', x, z, hx: half, hz: half, top: 0.5, ax: moving && axis === 'x' ? amp : 0, az: moving && axis === 'z' ? amp : 0, w: moving ? speed / amp : 0};
+}
+
 export function buildDroneModel(T) {
   const g = new T.Group();
   const dark = new T.MeshLambertMaterial({color: 0x20262c, flatShading: true});
@@ -68,9 +94,14 @@ export function buildDroneModel(T) {
   };
 }
 
-function buildMeadow(T) {
+function buildMeadow(T, opts = {}) {
   const group = new T.Group();
   const rand = rng(7);
+  const moving = opts.platform === 'moving';
+  const deck = deckData(12, 14, 1.7, moving, 7, 'x');
+  const course = makeCourse([[0, 2.5, -14], [12, 3.5, -28], [28, 3, -30], [38, 4.5, -16], [30, 3, -4], [22, 2.5, 8]], deck, 2.2, 80);
+  const keepClear = moving ? course.polyline.concat([[5, 14], [19, 14]]) : course.polyline;
+  const pond = {x: -30, z: 10, r: 9};
   const sunDir = new T.Vector3(0.5, 0.55, -0.45);
   group.add(skyDome(T, 0x4a8fd6, 0xcfe6f2, sunDir));
 
@@ -104,6 +135,7 @@ function buildMeadow(T) {
   while (spots.length < N) {
     const a = rand() * Math.PI * 2, r = 12 + rand() * 90;
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (distToPolyline(x, z, keepClear) < 7 || Math.hypot(x - pond.x, z - pond.z) < pond.r + 2) continue;
     spots.push({x, z, y: height(x, z), s: 0.8 + rand() * 1.1});
   }
   const trunk = new T.InstancedMesh(new T.CylinderGeometry(0.18, 0.28, 2.0, 6), new T.MeshLambertMaterial({color: 0x6b4a2f, flatShading: true}), N);
@@ -147,12 +179,31 @@ function buildMeadow(T) {
   }
   group.add(clouds);
 
-  return {name: 'Meadow', group, bounds, room: null, background: new T.Color(0xcfe6f2), fog: new T.Fog(0xcfe6f2, 90, 300),
-    update(t) { clouds.position.x = ((t * 0.5) % 300) - 150; } };
+  // Pond and hot-air balloons: landmarks that make the place readable from far away.
+  const water = new T.Mesh(new T.CircleGeometry(pond.r, 40), new T.MeshLambertMaterial({color: 0x2f7fb0, transparent: true, opacity: 0.88}));
+  water.rotation.x = -Math.PI / 2; water.position.set(pond.x, 0.04, pond.z); group.add(water);
+  const balloons = [];
+  [[-45, 34, -70, 0xff5d5d], [58, 46, -44, 0xffc34d], [34, 30, 66, 0x6fb7ff]].forEach(([x, y, z, c]) => {
+    const b = new T.Group();
+    const env = new T.Mesh(new T.SphereGeometry(4.2, 10, 8), new T.MeshLambertMaterial({color: c, flatShading: true})); env.scale.y = 1.15; env.position.y = 5.5; b.add(env);
+    const stripe = new T.Mesh(new T.SphereGeometry(4.25, 10, 8, 0, Math.PI / 3), new T.MeshLambertMaterial({color: 0xffffff, flatShading: true})); stripe.scale.y = 1.15; stripe.position.y = 5.5; b.add(stripe);
+    const basket = new T.Mesh(new T.BoxGeometry(1.4, 1, 1.4), new T.MeshLambertMaterial({color: 0x7a5230, flatShading: true})); b.add(basket);
+    b.position.set(x, y, z); group.add(b); balloons.push(b);
+  });
+
+  return {name: 'Meadow', group, bounds, room: null, background: new T.Color(0xcfe6f2), fog: new T.Fog(0xcfe6f2, 110, 320),
+    course, platforms: [deck],
+    update(t) {
+      clouds.position.x = ((t * 0.5) % 300) - 150;
+      balloons.forEach((b, i) => { b.position.y += Math.sin(t * 0.3 + i * 2) * 0.004; b.rotation.y = t * 0.05 + i; });
+    } };
 }
 
-function buildWarehouse(T) {
+function buildWarehouse(T, opts = {}) {
   const group = new T.Group();
+  const moving = opts.platform === 'moving';
+  const deck = deckData(17.5, 0, 1.3, moving, 3, 'z');
+  const course = makeCourse([[2.5, 2.4, 0], [7.5, 2.6, 0], [12, 2.0, 1.8], [15.5, 3.2, -1.8]], deck, 1.3, 55);
   const room = {min: [-4, -7], max: [20, 7], ceiling: 5};
   const W = room.max[0] - room.min[0], D = room.max[1] - room.min[1], cx = (room.max[0] + room.min[0]) / 2;
   group.add(new T.HemisphereLight(0xeaf2fa, 0x6a7078, 1.9));
@@ -190,13 +241,83 @@ function buildWarehouse(T) {
     }
     bounds.push({min: [r.x - w / 2, 0, r.z - d / 2], max: [r.x + w / 2, h, r.z + d / 2]});
   }
+  // Yellow floor lane along the corridor.
+  const laneMat = new T.MeshBasicMaterial({color: 0xe6b73a});
+  for (const z of [-3.4, 3.4]) { const lane = new T.Mesh(new T.PlaneGeometry(W - 1, 0.12), laneMat); lane.rotation.x = -Math.PI / 2; lane.position.set(cx, 0.012, z); group.add(lane); }
   // Pallet stack near the pad.
   const pallet = new T.Mesh(new T.BoxGeometry(1.2, 1.1, 1.2), boxMat[0]); pallet.position.set(4, 0.55, 0); group.add(pallet);
   bounds.push({min: [3.4, 0, -0.6], max: [4.6, 1.1, 0.6]});
 
-  return {name: 'Warehouse', group, bounds, room, background: new T.Color(0x0b0f14), fog: null, update() {}};
+  return {name: 'Warehouse', group, bounds, room, background: new T.Color(0x0b0f14), fog: null, course, platforms: [deck], update() {}};
 }
 
-export function buildWorld(T, kind) {
-  return kind === 'warehouse' ? buildWarehouse(T) : buildMeadow(T);
+export function buildWorld(T, kind, opts = {}) {
+  return kind === 'warehouse' ? buildWarehouse(T, opts) : buildMeadow(T, opts);
+}
+
+// Visuals for the mission: rings, beacon beam and the landing deck (a small rover with wheels).
+export function buildCourse(T, course, platforms) {
+  const group = new T.Group();
+  const gateViews = course.gates.map(g => {
+    const mat = new T.MeshBasicMaterial({color: 0x2a6f86, transparent: true, opacity: 0.7});
+    const ring = new T.Mesh(new T.TorusGeometry(g.r, Math.max(0.1, g.r * 0.07), 8, 44), mat);
+    ring.position.set(g.x, g.y, g.z); ring.rotation.y = Math.atan2(g.nx, g.nz);
+    const poleH = Math.max(0.1, g.y - g.r);
+    const pole = new T.Mesh(new T.CylinderGeometry(0.05, 0.05, poleH, 6), new T.MeshLambertMaterial({color: 0x5b6b78}));
+    pole.position.set(g.x, poleH / 2, g.z);
+    group.add(ring, pole);
+    return {ring, pole, mat};
+  });
+  const beamMat = new T.MeshBasicMaterial({color: 0x3adac5, transparent: true, opacity: 0.28, depthWrite: false, side: T.DoubleSide, fog: false});
+  const beam = new T.Mesh(new T.CylinderGeometry(0.18, 0.18, 30, 10, 1, true), beamMat);
+  beam.visible = false; group.add(beam);
+
+  const tex = padTexture(T);
+  const deckViews = platforms.map(p => {
+    const g = new T.Group();
+    const bodyH = p.top - 0.14;
+    const body = new T.Mesh(new T.BoxGeometry(p.hx * 2, bodyH, p.hz * 2), new T.MeshLambertMaterial({color: 0x2b3640, flatShading: true}));
+    body.position.y = 0.14 + bodyH / 2; g.add(body);
+    const plate = new T.Mesh(new T.PlaneGeometry(p.hx * 2 - 0.1, p.hz * 2 - 0.1), new T.MeshBasicMaterial({map: tex}));
+    plate.rotation.x = -Math.PI / 2; plate.position.y = p.top + 0.004; g.add(plate);
+    const wheelMat = new T.MeshLambertMaterial({color: 0x15191d, flatShading: true});
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const w = new T.Mesh(new T.CylinderGeometry(0.16, 0.16, 0.14, 10), wheelMat);
+      w.rotation.z = Math.PI / 2; w.position.set(sx * (p.hx - 0.02), 0.16, sz * (p.hz * 0.6)); g.add(w);
+    }
+    const lights = [];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const l = new T.Mesh(new T.SphereGeometry(0.1, 8, 6), new T.MeshBasicMaterial({color: 0x6f8fa3}));
+      l.position.set(sx * (p.hx - 0.12), p.top + 0.08, sz * (p.hz - 0.12)); g.add(l); lights.push(l);
+    }
+    group.add(g);
+    return {g, lights};
+  });
+
+  return {
+    group,
+    setGatesVisible(on) { gateViews.forEach(v => { v.ring.visible = on; v.pole.visible = on; }); },
+    // desc: mission.describe() result, objective: mission.objective(), simPlatforms: sim.state.platforms
+    update(desc, objective, simPlatforms, t) {
+      gateViews.forEach((v, i) => {
+        const isNext = (desc.phase === 'run' || desc.phase === 'idle') && i === desc.gate;
+        const passed = i < desc.gate || desc.phase === 'landing' || desc.phase === 'done';
+        v.mat.color.setHex(isNext ? 0x3adac5 : passed ? 0x58e08a : 0x2a6f86);
+        v.mat.opacity = isNext ? 1 : passed ? 0.35 : 0.65;
+        v.ring.scale.setScalar(isNext ? 1 + 0.04 * Math.sin(t * 5) : 1);
+      });
+      deckViews.forEach((v, i) => {
+        const p = simPlatforms[i]; if (!p) return;
+        v.g.position.set(p.x, 0, p.z);
+        const lit = desc.phase === 'landing' && Math.floor(t * 3) % 2 === 0;
+        v.lights.forEach(l => l.material.color.setHex(desc.phase === 'landing' ? (lit ? 0xffc34d : 0x7a5a1c) : 0x6f8fa3));
+      });
+      if (objective) {
+        beam.visible = true;
+        beam.position.set(objective.x, objective.y + 15, objective.z);
+        beamMat.color.setHex(objective.kind === 'platform' ? 0xffc34d : 0x3adac5);
+        beamMat.opacity = 0.22 + 0.08 * Math.sin(t * 4);
+      } else beam.visible = false;
+    }
+  };
 }

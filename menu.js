@@ -7,6 +7,9 @@ for (const line of CONTROLS_HELP) { const li = document.createElement('li'); li.
 const status = el('status');
 
 try { const saved = localStorage.getItem('drone.board'); if (saved) el('board').value = saved; } catch {}
+// Remember the simulator choices between launches (per-device convenience only).
+const CHOICES = ['mode', 'world', 'platform', 'quality'];
+try { for (const id of CHOICES) { const v = localStorage.getItem('drone.' + id); if (v && [...el(id).options].some(o => o.value === v)) el(id).value = v; } } catch {}
 
 async function vrSupported() {
   try { return !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-vr')); } catch { return false; }
@@ -21,10 +24,11 @@ el('startSim').onclick = async () => {
   if (running) return;
   status.textContent = 'Loading…';
   const wantVr = el('view').value === 'vr';
+  try { for (const id of CHOICES) localStorage.setItem('drone.' + id, el(id).value); } catch {}
   try {
     const {startSim} = await import('./sim_app.js');
     running = await startSim({
-      container: el('stage'), world: el('world').value, xr: wantVr,
+      container: el('stage'), world: el('world').value, mode: el('mode').value, platform: el('platform').value, quality: el('quality').value, xr: wantVr,
       onExit: () => { running = null; el('menu').hidden = false; status.textContent = ''; },
       onStatus: () => {}
     });

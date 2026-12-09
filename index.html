@@ -29,20 +29,26 @@ ul{margin:8px 0 0;padding-left:22px;color:var(--text)}
 #status{margin-top:12px;color:var(--warn);font-size:18px;min-height:1.4em}
 </style></head><body>
 <main id="menu">
-<h1>DRONE COMMAND</h1>
+<h1>DRONE COMMAND <small style="font-size:20px;color:var(--dim);letter-spacing:0">build v4-game</small></h1>
 <p class="sub">Two modes: practise in a simulation, or open the command center of the real drone.</p>
 <div class="grid">
  <section class="card">
   <h2>Simulation</h2>
   <p>A virtual drone in a virtual place. Works offline. Same HUD and same gesture-to-command mapping as the real system. Nothing here moves a real drone.</p>
+  <label for="mode">Game</label>
+  <select id="mode"><option value="mission">Mission: rings, then land on the platform</option><option value="free">Free flight</option></select>
   <label for="world">Place</label>
   <select id="world"><option value="meadow">Meadow (open field)</option><option value="warehouse">Warehouse (indoor, obstacles)</option></select>
+  <label for="platform">Landing platform</label>
+  <select id="platform"><option value="static">Standing still</option><option value="moving">Slowly driving (harder)</option></select>
+  <label for="quality">Graphics</label>
+  <select id="quality"><option value="standard">Standard</option><option value="smooth">Smooth (if the picture shakes)</option></select>
   <label for="view">Display</label>
   <select id="view"><option value="vr">VR headset</option><option value="flat">Desktop preview (keyboard)</option></select>
   <button id="startSim">Start simulation</button>
   <div id="status"></div>
   <ul id="help"></ul>
-  <p class="note">Desktop keys: W/S pitch, A/D roll, arrows throttle and yaw, Space = open palm (takeoff), X = fist (land), Z arm/disarm, R reset, E switch place, V camera panel.</p>
+  <p class="note">Desktop keys: W/S forward/back, A/D sideways, up/down arrows climb/descend, left/right arrows turn, Space = take off, X = land, Z arm/disarm, R restart, G move viewer, V camera panel, Esc = menu.</p>
  </section>
  <section class="card real">
   <h2>Real drone</h2>
